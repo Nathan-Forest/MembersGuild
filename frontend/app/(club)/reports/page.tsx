@@ -69,6 +69,14 @@ interface FacilityCostReport {
   }[]
 }
 
+interface LeaderboardReport {
+  year: number
+  isSnapshot: boolean
+  snapshotTakenAt: string | null
+  availableYears: number[]
+  entries: { rank: number; userId: number | null; name: string; sessions: number }[]
+}
+
 function exportCsv(filename: string, headers: string[], rows: (string | number)[][]) {
   const escape = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`
   const lines = [
@@ -141,6 +149,7 @@ const TABS = [
   { key: 'lanes', label: '🏊 Lanes' },
   { key: 'facilityCost', label: '💲 Facility Cost' },
   { key: 'coaches', label: '🏋️ Coaches' },
+   { key: 'leaderboard', label: '🏆 Leaderboard' },
 ]
 
 // ── Stat Card ─────────────────────────────────────────────────────────────────
@@ -223,6 +232,10 @@ export default function ReportsPage() {
   const [lanes, setLanes] = useState<LanesReport | null>(null)
   const [coaches, setCoaches] = useState<CoachesReport | null>(null)
   const [facilityCost, setFacilityCost] = useState<FacilityCostReport | null>(null)
+  const [leaderboard, setLeaderboard] = useState<LeaderboardReport | null>(null)
+  const [season, setSeason] = useState<number | null>(null)   // null = current season
+  const [snapshotBusy, setSnapshotBusy] = useState(false)
+  const [snapshotMsg, setSnapshotMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   const allowedRoles = ['committee', 'membership', 'finance', 'webmaster', 'coach']
   useEffect(() => {
@@ -233,7 +246,22 @@ export default function ReportsPage() {
 
   const { start, end } = getPeriodDates(period, customStart, customEnd)
 
+    const isWebmaster = !!user && hasPermission(user, 'webmaster')
+
   const load = useCallback(async () => {
+    // Leaderboard is season-based (calendar year), so it ignores the period selector
+    if (activeTab === 'leaderboard') {
+      setLoading(true)
+      try {
+        setLeaderboard(await api.get<LeaderboardReport>(`/reports/leaderboard${season ? `?year=${season}` : ''}`))
+      } catch (err) {
+        console.error('Report failed:', err)
+      } finally {
+        setLoading(false)
+      }
+      return
+    }
+
     if (!start || !end) return
     setLoading(true)
     const params = `?start=${start}&end=${end}`
@@ -252,9 +280,37 @@ export default function ReportsPage() {
     } finally {
       setLoading(false)
     }
-  }, [activeTab, start, end])
+  }, [activeTab, start, end, season])
 
   useEffect(() => { load() }, [load])
+
+  // Live season: quietly refresh every minute so the board stays current while the page is open
+  useEffect(() => {
+    if (activeTab !== 'leaderboard' || season !== null) return
+    const id = setInterval(async () => {
+      try {
+        setLeaderboard(await api.get<LeaderboardReport>('/reports/leaderboard'))
+      } catch (err) {
+        console.error('Leaderboard refresh failed:', err)
+      }
+    }, 60000)
+    return () => clearInterval(id)
+  }, [activeTab, season])
+
+  async function saveSnapshot(year: number, overwrite: boolean) {
+    if (overwrite && !window.confirm(`Replace the saved ${year} leaderboard with the latest attendance figures?`)) return
+    setSnapshotBusy(true)
+    setSnapshotMsg(null)
+    try {
+      await api.post(`/reports/leaderboard/snapshot?year=${year}`, {})
+      setSnapshotMsg({ ok: true, text: `Season ${year} snapshot saved.` })
+      await load()
+    } catch (err) {
+      setSnapshotMsg({ ok: false, text: err instanceof Error && err.message ? err.message : 'Could not save the snapshot.' })
+    } finally {
+      setSnapshotBusy(false)
+    }
+  }
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-6">
@@ -269,7 +325,7 @@ export default function ReportsPage() {
       </div>
 
       {/* Period selector */}
-      <div className="card p-4 space-y-3">
+        <div className={`card p-4 space-y-3 ${activeTab === 'leaderboard' ? 'hidden' : ''}`}>
         <div className="flex gap-2 flex-wrap">
           {(Object.keys(PERIOD_LABELS) as Period[]).map(p => (
             <button key={p} onClick={() => setPeriod(p)}
@@ -499,6 +555,92 @@ export default function ReportsPage() {
               </div>
             </div>
           )}
+
+                    {/* ── Leaderboard ────────────────────────────────────────────────── */}
+          {activeTab === 'leaderboard' && leaderboard && (() => {
+            const lb = leaderboard
+            const currentYear = lb.availableYears[0]
+            const onBoard = lb.entries.filter(e => e.sessions > 0)
+            const totalAttendances = lb.entries.reduce((s, e) => s + e.sessions, 0)
+            const podium = (e: { rank: number; sessions: number }) => e.sessions > 0 && e.rank <= 3
+            const medal = (rank: number) => rank === 1 ? '🥇' : rank === 2 ? '🥈' : '🥉'
+
+            return (
+              <div className="space-y-6">
+                <div className="card p-4 flex items-center justify-between flex-wrap gap-3">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <label htmlFor="season" className="text-sm font-medium text-gray-700">Season</label>
+                    <select id="season" className="input text-sm" value={lb.year}
+                      onChange={e => {
+                        const y = Number(e.target.value)
+                        setSeason(y === currentYear ? null : y)
+                        setSnapshotMsg(null)
+                      }}>
+                      {lb.availableYears.map(y => <option key={y} value={y}>{y}</option>)}
+                    </select>
+
+                    {lb.year === currentYear && (
+                      <span className="text-xs text-green-700 bg-green-50 border border-green-100 rounded-full px-2.5 py-1">
+                        ● Live · updates automatically
+                      </span>
+                    )}
+                    {lb.isSnapshot && lb.snapshotTakenAt && (
+                      <span className="text-xs text-blue-700 bg-blue-50 border border-blue-100 rounded-full px-2.5 py-1">
+                        Saved snapshot · {fmtDate(lb.snapshotTakenAt)}
+                      </span>
+                    )}
+                    {!lb.isSnapshot && lb.year < currentYear && (
+                      <span className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-full px-2.5 py-1">
+                        Not saved yet · showing live figures
+                      </span>
+                    )}
+                  </div>
+
+                  {isWebmaster && lb.year < currentYear && (
+                    <button onClick={() => saveSnapshot(lb.year, lb.isSnapshot)} disabled={snapshotBusy}
+                      className="btn-secondary text-sm px-3 py-1.5">
+                      {snapshotBusy ? 'Saving...' : lb.isSnapshot ? 'Re-save snapshot' : 'Save snapshot'}
+                    </button>
+                  )}
+                </div>
+
+                {snapshotMsg && (
+                  <p className={`text-sm ${snapshotMsg.ok ? 'text-green-700' : 'text-red-600'}`}>{snapshotMsg.text}</p>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <StatCard label="Season" value={lb.year} color="blue" />
+                  <StatCard label="Members on the board" value={onBoard.length} color="purple" />
+                  <StatCard label="Total attendances" value={totalAttendances} color="green" />
+                </div>
+
+                <div className="card p-6">
+                  <h3 className="font-semibold text-gray-900 mb-1">Leader Board Season {lb.year}</h3>
+                  <p className="text-xs text-gray-400 mb-4">
+                    Counts attended and late sessions in the calendar year. Active members only; CATS and guests aren&apos;t ranked.
+                  </p>
+                  <Table
+                    headers={['Rank', 'Member', 'Sessions Attended']}
+                    rows={lb.entries.map(e => [
+                      <span className={podium(e) ? 'font-bold text-gray-900' : 'text-gray-500'}>
+                        {podium(e) ? `${medal(e.rank)} ` : ''}{e.rank}
+                      </span>,
+                      <span className={podium(e) ? 'font-semibold' : ''}>{e.name}</span>,
+                      <span className={e.sessions === 0 ? 'text-gray-300' : 'font-medium text-green-700'}>{e.sessions}</span>,
+                    ])}
+                    empty="No attendance recorded for this season yet"
+                  />
+                  <button onClick={() => exportCsv(
+                    `leaderboard-${lb.year}`,
+                    ['Rank', 'Name', 'Sessions Attended'],
+                    lb.entries.map(e => [e.rank, e.name, e.sessions])
+                  )} className="btn-secondary text-sm px-3 py-1.5 mt-4">
+                    ↓ Export Leaderboard CSV
+                  </button>
+                </div>
+              </div>
+            )
+          })()}
 
           {/* ── Lanes ──────────────────────────────────────────────────────── */}
           {activeTab === 'lanes' && lanes && (
