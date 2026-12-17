@@ -48,6 +48,7 @@ public class ClubDbContext : DbContext
     public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
     public DbSet<Guest> Guests => Set<Guest>();
     public DbSet<Pool> Pools => Set<Pool>();
+    public DbSet<LeaderboardSnapshot> LeaderboardSnapshots => Set<LeaderboardSnapshot>();
 
     public record CreatePoolRequest(
         [Required, MaxLength(100)] string Name,
@@ -300,6 +301,15 @@ public class ClubDbContext : DbContext
             entity.ToTable("payment_settings");
             entity.HasKey(e => e.Id);
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("NOW()");
+        });
+
+        modelBuilder.Entity<LeaderboardSnapshot>(entity =>
+        {
+            entity.ToTable("leaderboard_snapshots");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.MemberName).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+            entity.HasIndex(e => e.Year);
         });
 
         modelBuilder.Entity<ClubUpdate>(entity =>

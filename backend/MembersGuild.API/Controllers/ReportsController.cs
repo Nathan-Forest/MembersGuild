@@ -10,10 +10,12 @@ namespace MembersGuild.API.Controllers;
 public class ReportsController : ControllerBase
 {
     private readonly ReportsService _reports;
+    private readonly LeaderboardService _leaderboard;
 
-    public ReportsController(ReportsService reports)
+    public ReportsController(ReportsService reports, LeaderboardService leaderboard)
     {
         _reports = reports;
+        _leaderboard = leaderboard;
     }
 
     private static (DateTime start, DateTime end) ParseDates(string? start, string? end)
@@ -76,5 +78,21 @@ public class ReportsController : ControllerBase
     {
         var (s, e) = ParseDates(start, end);
         return Ok(await _reports.GetFacilityCostReportAsync(s, e));
+    }
+
+    [HttpGet("leaderboard")]
+    public async Task<IActionResult> Leaderboard([FromQuery] int? year)
+    {
+        return Ok(await _leaderboard.GetReportAsync(year));
+    }
+
+    [HttpPost("leaderboard/snapshot")]
+    [Authorize(Roles = "webmaster")]
+    public async Task<IActionResult> SaveLeaderboardSnapshot([FromQuery] int year)
+    {
+        var result = await _leaderboard.SaveSnapshotForCurrentClubAsync(year);
+        return result.Error is null
+            ? Ok(new { year, saved = result.Saved })
+            : BadRequest(new { error = result.Error });
     }
 }
