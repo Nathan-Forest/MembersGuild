@@ -108,7 +108,8 @@ public class SettingsController : ControllerBase
             PoolTrackingEnabled: Get("pool_tracking_enabled", "false") == "true",
             TrainingMetricsEnabled: Get("training_metrics_enabled", "true") == "true",
             TrainingSetsEnabled: Get("training_sets_enabled", "true") == "true",
-            TrainingVideosEnabled: Get("training_videos_enabled", "true") == "true"
+            TrainingVideosEnabled: Get("training_videos_enabled", "true") == "true",
+            LeaderboardEnabled: Get("leaderboard_enabled", "true") == "true"
         ));
     }
 
@@ -136,6 +137,7 @@ public class SettingsController : ControllerBase
             ["training_metrics_enabled"] = req.TrainingMetricsEnabled.ToString().ToLower(),
             ["training_sets_enabled"] = req.TrainingSetsEnabled.ToString().ToLower(),
             ["training_videos_enabled"] = req.TrainingVideosEnabled.ToString().ToLower(),
+            ["leaderboard_enabled"] = req.LeaderboardEnabled.ToString().ToLower(),
         };
 
         foreach (var (key, value) in updates)

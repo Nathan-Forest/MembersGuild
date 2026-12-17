@@ -44,6 +44,18 @@ interface MySessionsResponse {
   }[]
 }
 
+interface DashboardLeaderboard {
+  enabled: boolean
+  season: number
+  top: { rank: number; name: string; sessions: number; isMe: boolean }[]
+  me: { rank: number; sessions: number; totalMembers: number } | null
+}
+
+function ordinal(n: number) {
+  const s = ['th', 'st', 'nd', 'rd'], v = n % 100
+  return n + (s[(v - 20) % 10] || s[v] || s[0])
+}
+
 export default function DashboardPage() {
   const router = useRouter()
   const [firstName, setFirstName] = useState('')
@@ -53,6 +65,7 @@ export default function DashboardPage() {
   const [updateIndex, setUpdateIndex] = useState(0)
   const [loading, setLoading] = useState(true)
   const [features, setFeatures] = useState<Record<string, boolean>>({})
+  const [leaderboard, setLeaderboard] = useState<DashboardLeaderboard | null>(null)
 
   useEffect(() => {
     const u = getCurrentUser()
@@ -87,6 +100,27 @@ export default function DashboardPage() {
       .then(d => setFeatures(d.features))
       .catch(() => { })
   }, [router])
+
+    // Leader board: load now, then keep it fresh (every minute while visible, and when the tab is revisited)
+  useEffect(() => {
+    let active = true
+    const load = () => {
+      api.get<DashboardLeaderboard>('/leaderboard')
+        .then(d => { if (active) setLeaderboard(d) })
+        .catch(() => { })
+    }
+    load()
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') load()
+    }, 60000)
+    const onVisible = () => { if (document.visibilityState === 'visible') load() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      active = false
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [])
 
   const roleLabel = role ? (ROLE_LABELS[role] ?? role) : ''
   const currentUpdate = updates[updateIndex]
@@ -215,6 +249,72 @@ export default function DashboardPage() {
           </div>
         )}
       </div>
+
+            {/* Leader Board */}
+      {leaderboard?.enabled && (
+        <div className="card overflow-hidden">
+          <div className="px-5 py-3 flex items-center justify-between"
+            style={{ backgroundColor: 'var(--color-primary)' }}>
+            <span className="text-white text-sm font-semibold">
+              🏆 Leader Board Season {leaderboard.season}
+            </span>
+            <span className="text-white/70 text-xs">Top 10</span>
+          </div>
+
+          <div className="p-4 space-y-1.5">
+            {leaderboard.top.length === 0 ? (
+              <p className="text-sm text-gray-400 py-2 px-1">
+                No sessions attended yet this season. Be the first on the board!
+              </p>
+            ) : leaderboard.top.map((e, i) => {
+              const podium = e.rank <= 3
+              const tone = e.rank === 1 ? 'bg-amber-50 border-amber-200'
+                : e.rank === 2 ? 'bg-slate-50 border-slate-200'
+                : e.rank === 3 ? 'bg-orange-50 border-orange-200'
+                : 'border-transparent'
+              return (
+                <div key={i}
+                  className={`flex items-center gap-3 rounded-lg border px-3 py-2 ${tone}`}
+                  style={e.isMe ? { boxShadow: 'inset 0 0 0 1.5px var(--color-primary)' } : undefined}>
+                  <span className="w-7 text-center text-base">
+                    {podium
+                      ? ['🥇', '🥈', '🥉'][e.rank - 1]
+                      : <span className="text-sm font-medium text-gray-400">{e.rank}</span>}
+                  </span>
+                  <span className={`flex-1 min-w-0 truncate text-sm ${podium || e.isMe ? 'font-semibold text-gray-900' : 'text-gray-700'}`}>
+                    {e.name}
+                    {e.isMe && (
+                      <span className="ml-2 text-xs font-medium" style={{ color: 'var(--color-primary)' }}>You</span>
+                    )}
+                  </span>
+                  <span className={`text-sm tabular-nums ${podium ? 'font-bold text-gray-900' : 'font-medium text-gray-600'}`}>
+                    {e.sessions}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+
+          {leaderboard.me && (
+            <div className="px-5 py-3 border-t border-gray-100 bg-gray-50 text-sm text-gray-600">
+              {leaderboard.me.sessions > 0 ? (
+                <>
+                  You&apos;re <span className="font-semibold text-gray-900">{ordinal(leaderboard.me.rank)}</span>
+                  {' '}of {leaderboard.me.totalMembers} with{' '}
+                  <span className="font-semibold text-gray-900">{leaderboard.me.sessions}</span>{' '}
+                  {leaderboard.me.sessions === 1 ? 'session' : 'sessions'}
+                </>
+              ) : (
+                <>Attend a session to get on the board.</>
+              )}
+            </div>
+          )}
+
+          <p className="px-5 py-2 text-[11px] text-gray-400 border-t border-gray-100">
+            Attended and late sessions this calendar year · updates automatically
+          </p>
+        </div>
+      )}
     </div>
   )
 }

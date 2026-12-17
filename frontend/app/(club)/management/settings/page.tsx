@@ -26,6 +26,7 @@ interface ClubSettings {
   trainingMetricsEnabled: boolean
   trainingSetsEnabled: boolean
   trainingVideosEnabled: boolean
+  leaderboardEnabled: boolean
 }
 
 interface FeatureFlag {
@@ -641,6 +642,17 @@ export default function SettingsPage() {
             <Toggle
               checked={form.poolTrackingEnabled}
               onChange={v => update('poolTrackingEnabled', v)} />
+          </div>
+                    <div className="flex items-center justify-between border-t border-gray-100 pt-5">
+            <div>
+              <p className="text-sm font-medium text-gray-700">Leader Board</p>
+              <p className="text-xs text-gray-400 mt-0.5">
+                Shows the Top 10 most-attended members on every member&apos;s Dashboard. The Leaderboard report stays available either way
+              </p>
+            </div>
+            <Toggle
+              checked={form.leaderboardEnabled}
+              onChange={v => update('leaderboardEnabled', v)} />
           </div>
         </div>
       </SettingsCard>

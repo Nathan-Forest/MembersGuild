@@ -22,7 +22,8 @@ public record ClubSettingsResponse(
     string CatsNotificationEmail,
     bool TrainingMetricsEnabled,
     bool TrainingSetsEnabled,
-    bool TrainingVideosEnabled
+    bool TrainingVideosEnabled,
+    bool LeaderboardEnabled
 );
 
 public record UpdateClubSettingsRequest(
@@ -42,7 +43,8 @@ public record UpdateClubSettingsRequest(
     string CatsNotificationEmail,
     bool TrainingMetricsEnabled,
     bool TrainingSetsEnabled,
-    bool TrainingVideosEnabled
+    bool TrainingVideosEnabled,
+    bool LeaderboardEnabled = true
     
 );
 
