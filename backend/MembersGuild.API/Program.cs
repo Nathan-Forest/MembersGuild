@@ -76,6 +76,8 @@ builder.Services.AddScoped<CreditAlertService>();
 builder.Services.AddScoped<BackupsService>();
 builder.Services.AddScoped<LeaderboardService>();
 builder.Services.AddHostedService<LeaderboardSnapshotWorker>();
+builder.Services.AddScoped<ShopNotificationService>();
+builder.Services.AddHostedService<ShopNotificationWorker>();
 builder.Services.AddResend(options =>
 {
     options.ApiToken = builder.Configuration["Resend:ApiKey"] ?? "";

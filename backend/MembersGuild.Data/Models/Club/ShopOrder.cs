@@ -19,6 +19,7 @@ public class ShopOrder
     public int? CancelledBy { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? NotifiedAt { get; set; }   // set once staff have been emailed about this order
 
     public User? User { get; set; }
     public User? ConfirmedByUser { get; set; }

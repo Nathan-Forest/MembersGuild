@@ -17,12 +17,15 @@ public class OrdersController : ControllerBase
     private readonly ShopService _shop;
     private readonly SquareService _square;
     private readonly PlatformDbContext _platformDb;
+    private readonly ShopNotificationService _notify;
 
-    public OrdersController(ShopService shop, SquareService square, PlatformDbContext platformDb)
+    public OrdersController(ShopService shop, SquareService square, PlatformDbContext platformDb,
+        ShopNotificationService notify)
     {
         _shop = shop;
         _square = square;
         _platformDb = platformDb;
+        _notify = notify;
     }
 
     private int CurrentUserId => int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");
@@ -83,6 +86,8 @@ public class OrdersController : ControllerBase
         {
             var paymentId = await _square.CreatePaymentAsync(club.Id, req.SourceId, order.TotalAmount, order.PaymentReference);
             var result = await _shop.ConfirmSquarePaymentAsync(id, paymentId);
+                        await _notify.OnCardPaymentConfirmedAsync(id,
+                new ClubBrand(club.Slug, club.DisplayName, club.LogoUrl, club.PrimaryColor));
             return Ok(result);
         }
         catch (InvalidOperationException ex)

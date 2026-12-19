@@ -76,6 +76,45 @@ interface SquareStatus {
   expiresAt?: string
 }
 
+interface ShopNotifications {
+  salesReportEnabled: boolean
+  salesReportRecipients: string
+  depositAlertEnabled: boolean
+  depositAlertRecipients: string
+  pickingSlipEnabled: boolean
+  pickingSlipRecipients: string
+}
+
+interface NotifyRow {
+  title: string
+  desc: string
+  kind: '' | 'deposit' | 'picking'
+  onKey: 'salesReportEnabled' | 'depositAlertEnabled' | 'pickingSlipEnabled'
+  toKey: 'salesReportRecipients' | 'depositAlertRecipients' | 'pickingSlipRecipients'
+  placeholder: string
+}
+
+const NOTIFY_ROWS: NotifyRow[] = [
+  {
+    title: 'Weekly Sales Report',
+    desc: 'Every Monday morning: last week\u2019s orders with a summary, plus a CSV attached',
+    kind: '', onKey: 'salesReportEnabled', toKey: 'salesReportRecipients',
+    placeholder: 'treasurer@yourclub.com',
+  },
+  {
+    title: 'Direct Deposit Alert',
+    desc: 'When a member buys credits and pays by direct deposit, so you can watch for the payment',
+    kind: 'deposit', onKey: 'depositAlertEnabled', toKey: 'depositAlertRecipients',
+    placeholder: 'finance@yourclub.com',
+  },
+  {
+    title: 'Picking Slip',
+    desc: 'When a member buys merchandise: their name, email and what to hand over',
+    kind: 'picking', onKey: 'pickingSlipEnabled', toKey: 'pickingSlipRecipients',
+    placeholder: 'merch@yourclub.com',
+  },
+]
+
 const TIMEZONES = [
   { label: 'Brisbane (UTC+10, no DST)', value: 'Australia/Brisbane' },
   { label: 'Sydney / Melbourne (AEDT)', value: 'Australia/Sydney' },
@@ -152,6 +191,17 @@ export default function SettingsPage() {
   const [squareLoading, setSquareLoading] = useState(false)
   const [squareError, setSquareError] = useState('')
 
+    const [shopNotify, setShopNotify] = useState<ShopNotifications>({
+    salesReportEnabled: false, salesReportRecipients: '',
+    depositAlertEnabled: false, depositAlertRecipients: '',
+    pickingSlipEnabled: false, pickingSlipRecipients: '',
+  })
+  const [savingNotify, setSavingNotify] = useState(false)
+  const [savedNotify, setSavedNotify] = useState(false)
+  const [notifyError, setNotifyError] = useState('')
+  const [testingKind, setTestingKind] = useState('')
+  const [testMsg, setTestMsg] = useState<{ kind: string; ok: boolean; text: string } | null>(null)
+
   useEffect(() => {
     const user = getCurrentUser()
     if (!user || user.role !== 'webmaster') { router.replace('/dashboard'); return }
@@ -173,6 +223,9 @@ export default function SettingsPage() {
     }).catch(() => { })
     api.get<{ name: string; email: string }[]>('/settings/report-recipients')
       .then(data => setRecipients(data))
+      .catch(() => { })
+    api.get<ShopNotifications>('/settings/shop-notifications')
+      .then(setShopNotify)
       .catch(() => { })
     api.get<SquareStatus>('/square/status')
       .then(setSquareStatus)
@@ -392,6 +445,37 @@ export default function SettingsPage() {
       setSquareError('Failed to disconnect Square')
     } finally {
       setSquareLoading(false)
+    }
+  }
+
+    // ── Shop notification handlers ─────────────────────────────────────────────
+  function setNotify<K extends keyof ShopNotifications>(key: K, value: ShopNotifications[K]) {
+    setShopNotify(s => ({ ...s, [key]: value }))
+  }
+
+  async function handleSaveNotify() {
+    setSavingNotify(true); setSavedNotify(false); setNotifyError('')
+    try {
+      await api.put('/settings/shop-notifications', shopNotify)
+      setShopNotify(await api.get<ShopNotifications>('/settings/shop-notifications'))
+      setSavedNotify(true)
+      setTimeout(() => setSavedNotify(false), 3000)
+    } catch (err) {
+      setNotifyError(err instanceof Error && err.message ? err.message : 'Failed to save notification settings')
+    } finally {
+      setSavingNotify(false)
+    }
+  }
+
+  async function handleTestNotify(kind: string) {
+    setTestingKind(kind); setTestMsg(null)
+    try {
+      const r = await api.post<{ sentTo: string }>(`/settings/shop-notifications/test/${kind}`, {})
+      setTestMsg({ kind, ok: true, text: `Test sent to ${r.sentTo}` })
+    } catch (err) {
+      setTestMsg({ kind, ok: false, text: err instanceof Error && err.message ? err.message : 'Could not send test email' })
+    } finally {
+      setTestingKind('')
     }
   }
 
@@ -1034,6 +1118,58 @@ export default function SettingsPage() {
           <div className="border-t border-gray-100 pt-4 flex justify-end">
             <button onClick={handleSaveAlerts} disabled={savingAlerts} className="btn-primary px-6 py-2">
               {savingAlerts ? 'Saving…' : savedAlerts ? '✓ Saved' : 'Save Alert Settings'}
+            </button>
+          </div>
+        </div>
+      </SettingsCard>
+
+            {/* Shop Notifications */}
+      <SettingsCard title="Shop Notifications" icon="🛍️">
+        <div className="space-y-6">
+          <p className="text-sm text-gray-500">
+            Email the right people when members buy from the shop. Deposit alerts and picking slips go out
+            about 10 minutes after an order is placed, so members have time to choose how to pay. Card
+            payments go out straight away.
+          </p>
+
+          {NOTIFY_ROWS.map((n, idx) => (
+            <div key={n.title} className={idx > 0 ? 'border-t border-gray-100 pt-6' : ''}>
+              <div className="flex items-center justify-between">
+                <div className="pr-4">
+                  <p className="text-sm font-medium text-gray-700">{n.title}</p>
+                  <p className="text-xs text-gray-400 mt-0.5">{n.desc}</p>
+                </div>
+                <Toggle checked={shopNotify[n.onKey]} onChange={v => setNotify(n.onKey, v)} />
+              </div>
+
+              <div className="mt-3">
+                <label className="block text-xs font-medium text-gray-500 mb-1">Send to</label>
+                <input type="text" className="input w-full" placeholder={n.placeholder}
+                  value={shopNotify[n.toKey]}
+                  onChange={e => setNotify(n.toKey, e.target.value)} />
+                <p className="text-xs text-gray-400 mt-1">Separate multiple addresses with a comma</p>
+              </div>
+
+              {n.kind && (
+                <div className="mt-2 flex items-center gap-3">
+                  <button
+                    onClick={() => handleTestNotify(n.kind)}
+                    disabled={testingKind === n.kind}
+                    className="text-xs text-[var(--color-primary)] hover:underline font-medium">
+                    {testingKind === n.kind ? 'Sending…' : 'Send me a test email'}
+                  </button>
+                  {testMsg?.kind === n.kind && (
+                    <span className={`text-xs ${testMsg.ok ? 'text-green-600' : 'text-red-500'}`}>{testMsg.text}</span>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+
+          {notifyError && <p className="text-xs text-red-500">{notifyError}</p>}
+          <div className="border-t border-gray-100 pt-4 flex justify-end">
+            <button onClick={handleSaveNotify} disabled={savingNotify} className="btn-primary px-6 py-2">
+              {savingNotify ? 'Saving…' : savedNotify ? '✓ Saved' : 'Save Notification Settings'}
             </button>
           </div>
         </div>

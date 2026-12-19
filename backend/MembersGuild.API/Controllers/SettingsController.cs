@@ -380,6 +380,75 @@ public class SettingsController : ControllerBase
         await db.SaveChangesAsync();
         return Ok(new { success = true });
     }
+
+    // ── Shop notifications ───────────────────────────────────────────────────
+    [HttpGet("shop-notifications")]
+    [Authorize(Roles = "webmaster")]
+    public async Task<IActionResult> GetShopNotifications()
+    {
+        await using var db = _dbFactory.CreateForCurrentClub();
+        var s = await db.ClubSettings.AsNoTracking().ToDictionaryAsync(x => x.Key, x => x.Value);
+        string Get(string key, string def) => s.GetValueOrDefault(key, def) ?? def;
+
+        return Ok(new ShopNotificationSettings(
+            SalesReportEnabled: Get("notify_sales_report_enabled", "false") == "true",
+            SalesReportRecipients: Get("notify_sales_report_recipients", ""),
+            DepositAlertEnabled: Get("notify_deposit_alert_enabled", "false") == "true",
+            DepositAlertRecipients: Get("notify_deposit_alert_recipients", ""),
+            PickingSlipEnabled: Get("notify_picking_slip_enabled", "false") == "true",
+            PickingSlipRecipients: Get("notify_picking_slip_recipients", "")));
+    }
+
+    [HttpPut("shop-notifications")]
+    [Authorize(Roles = "webmaster")]
+    public async Task<IActionResult> SaveShopNotifications([FromBody] ShopNotificationSettings req)
+    {
+        var sets = new[]
+        {
+            (Label: "Weekly sales report", On: req.SalesReportEnabled, Raw: req.SalesReportRecipients, Key: "notify_sales_report"),
+            (Label: "Deposit alert",       On: req.DepositAlertEnabled, Raw: req.DepositAlertRecipients, Key: "notify_deposit_alert"),
+            (Label: "Picking slip",        On: req.PickingSlipEnabled,  Raw: req.PickingSlipRecipients,  Key: "notify_picking_slip"),
+        };
+
+        foreach (var x in sets)
+        {
+            var bad = ShopNotificationService.SplitAddresses(x.Raw)
+                .Where(a => !ShopNotificationService.LooksLikeEmail(a)).ToList();
+            if (bad.Count > 0)
+                return BadRequest(new { error = $"{x.Label}: these don't look like email addresses: {string.Join(", ", bad)}" });
+            if (x.On && ShopNotificationService.ParseRecipients(x.Raw).Count == 0)
+                return BadRequest(new { error = $"{x.Label}: add at least one email address before turning it on." });
+        }
+
+        await using var db = _dbFactory.CreateForCurrentClub();
+        foreach (var x in sets)
+        {
+            await UpsertSettingAsync(db, $"{x.Key}_enabled", x.On.ToString().ToLower());
+            await UpsertSettingAsync(db, $"{x.Key}_recipients",
+                string.Join(", ", ShopNotificationService.ParseRecipients(x.Raw)));
+        }
+        return Ok(new { success = true });
+    }
+
+    [HttpPost("shop-notifications/test/{kind}")]
+    [Authorize(Roles = "webmaster")]
+    public async Task<IActionResult> TestShopNotification(string kind, [FromServices] ShopNotificationService notify)
+    {
+        if (kind is not ("deposit" or "picking"))
+            return BadRequest(new { error = "Unknown notification type." });
+
+        await using var db = _dbFactory.CreateForCurrentClub();
+        var myEmail = await db.Users.Where(u => u.Id == CurrentUserId).Select(u => u.Email).FirstOrDefaultAsync();
+        if (string.IsNullOrWhiteSpace(myEmail))
+            return BadRequest(new { error = "Your account has no email address." });
+
+        var brand = new ClubBrand(_clubContext.Slug, _clubContext.DisplayName, _clubContext.LogoUrl, _clubContext.PrimaryColor);
+        try { await notify.SendTestAsync(kind, myEmail, brand); }
+        catch (Exception ex) { return BadRequest(new { error = $"Could not send test email: {ex.Message}" }); }
+
+        return Ok(new { success = true, sentTo = myEmail });
+    }
+
     // GET /api/settings/report-recipients
     [HttpGet("report-recipients")]
     [Authorize]

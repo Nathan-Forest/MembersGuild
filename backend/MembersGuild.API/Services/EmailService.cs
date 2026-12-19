@@ -79,7 +79,7 @@ public class EmailService
   }
 
   // ── Shared button helper ───────────────────────────────────────────────────
-  private static string ActionButton(string url, string label, string color = "#1a2744") =>
+  public static string ActionButton(string url, string label, string color = "#1a2744") =>
       $@"<p style='margin:32px 0;text-align:center;'>
              <a href='{url}'
                 style='background:{color};color:#ffffff;padding:14px 32px;
@@ -496,6 +496,26 @@ public class EmailService
       HtmlBody = html,
     };
     message.To.Add(to);
+    await _resend.EmailSendAsync(message);
+  }
+  // ── Generic branded send (shop notifications) ──────────────────────────────
+  public async Task SendBrandedAsync(
+      IEnumerable<string> recipients,
+      string subject,
+      string contentHtml,
+      string clubName,
+      string clubSlug,
+      string? logoUrl = null,
+      string primaryColor = "#1a2744")
+  {
+    var html = BuildHtml(contentHtml, clubName, clubSlug, logoUrl, primaryColor);
+    var message = new EmailMessage
+    {
+      From = $"{clubName} <{From}>",
+      Subject = subject,
+      HtmlBody = html,
+    };
+    foreach (var r in recipients) message.To.Add(r);
     await _resend.EmailSendAsync(message);
   }
 }
