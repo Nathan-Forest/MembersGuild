@@ -87,6 +87,7 @@ export default function ShopOrdersPage() {
   const [orders, setOrders] = useState<OrderSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState('all')
+  const [filterReady, setFilterReady] = useState(false)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [detail, setDetail] = useState<Record<number, OrderDetail>>({})
   const [loadingDetail, setLoadingDetail] = useState<number | null>(null)
@@ -108,11 +109,18 @@ export default function ShopOrdersPage() {
 
   // ── Load ────────────────────────────────────────────────────────────────────
 
+    // Honour ?status=pending (used by the "Watch for these payments" email) before the first load
+  useEffect(() => {
+    const s = new URLSearchParams(window.location.search).get('status')
+    if (s && STATUS_TABS.some(t => t.key === s)) setStatusFilter(s)
+    setFilterReady(true)
+  }, [])
+
   useEffect(() => {
     if (!user) { router.replace('/dashboard'); return }
+    if (!filterReady) return
     loadOrders()
-  }, [statusFilter])
-
+  }, [statusFilter, filterReady])
   async function loadOrders() {
     setLoading(true)
     try {

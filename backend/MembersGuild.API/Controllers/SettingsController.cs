@@ -434,7 +434,7 @@ public class SettingsController : ControllerBase
     [Authorize(Roles = "webmaster")]
     public async Task<IActionResult> TestShopNotification(string kind, [FromServices] ShopNotificationService notify)
     {
-        if (kind is not ("deposit" or "picking"))
+        if (kind is not ("deposit" or "picking" or "sales"))
             return BadRequest(new { error = "Unknown notification type." });
 
         await using var db = _dbFactory.CreateForCurrentClub();

@@ -52,7 +52,9 @@ public class ShopNotificationWorker : BackgroundService
                 if (club is null) continue;
 
                 await using var db = factory.CreateForSchema(schema);
-                await notify.SweepAsync(db, new ClubBrand(club.Slug, club.DisplayName, club.LogoUrl, club.PrimaryColor));
+                                var brand = new ClubBrand(club.Slug, club.DisplayName, club.LogoUrl, club.PrimaryColor);
+                await notify.SweepAsync(db, brand);
+                await notify.SendWeeklyReportIfDueAsync(db, brand);
             }
             catch (Exception ex)
             {

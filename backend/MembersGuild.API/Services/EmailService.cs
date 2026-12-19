@@ -518,4 +518,31 @@ public class EmailService
     foreach (var r in recipients) message.To.Add(r);
     await _resend.EmailSendAsync(message);
   }
+
+    // ── Branded send with one attachment (weekly sales report) ─────────────────
+  public async Task SendBrandedWithAttachmentAsync(
+      IEnumerable<string> recipients,
+      string subject,
+      string contentHtml,
+      string clubName,
+      string clubSlug,
+      string? logoUrl,
+      string primaryColor,
+      string attachmentName,
+      byte[] attachmentBytes)
+  {
+    var html = BuildHtml(contentHtml, clubName, clubSlug, logoUrl, primaryColor);
+    var message = new EmailMessage
+    {
+      From = $"{clubName} <{From}>",
+      Subject = subject,
+      HtmlBody = html,
+    };
+    message.Attachments = new List<EmailAttachment>
+    {
+      new EmailAttachment { Filename = attachmentName, Content = attachmentBytes }
+    };
+    foreach (var r in recipients) message.To.Add(r);
+    await _resend.EmailSendAsync(message);
+  }
 }

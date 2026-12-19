@@ -88,7 +88,7 @@ interface ShopNotifications {
 interface NotifyRow {
   title: string
   desc: string
-  kind: '' | 'deposit' | 'picking'
+  kind: '' | 'sales' | 'deposit' | 'picking'
   onKey: 'salesReportEnabled' | 'depositAlertEnabled' | 'pickingSlipEnabled'
   toKey: 'salesReportRecipients' | 'depositAlertRecipients' | 'pickingSlipRecipients'
   placeholder: string
@@ -1156,7 +1156,7 @@ export default function SettingsPage() {
                     onClick={() => handleTestNotify(n.kind)}
                     disabled={testingKind === n.kind}
                     className="text-xs text-[var(--color-primary)] hover:underline font-medium">
-                    {testingKind === n.kind ? 'Sending…' : 'Send me a test email'}
+                                        {testingKind === n.kind ? 'Sending…' : n.kind === 'sales' ? 'Send me last week\u2019s report' : 'Send me a test email'}
                   </button>
                   {testMsg?.kind === n.kind && (
                     <span className={`text-xs ${testMsg.ok ? 'text-green-600' : 'text-red-500'}`}>{testMsg.text}</span>

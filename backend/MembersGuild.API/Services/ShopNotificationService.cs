@@ -4,6 +4,7 @@ using MembersGuild.API.Extensions;
 using MembersGuild.Data.Contexts;
 using MembersGuild.Data.Models.Club;
 using Microsoft.EntityFrameworkCore;
+using System.Text;
 
 namespace MembersGuild.API.Services;
 
@@ -331,6 +332,12 @@ public class ShopNotificationService
         var tz = ResolveZone((await LoadSettingsAsync(db)).Timezone);
         var to = new List<string> { toEmail };
 
+                if (kind == "sales")
+        {
+            await SendWeeklyReportAsync(db, brand, to, tz, LastReportWeek(tz, DateTime.UtcNow), "[TEST] ");
+            return;
+        }
+
         var sampleUser = new User { FirstName = "Sample", LastName = "Member", Email = "sample.member@example.com" };
         var order = new ShopOrder
         {
@@ -366,6 +373,214 @@ public class ShopNotificationService
         {
             await SendPickingSlipAsync(brand, to, order, merch, false, tz, "[TEST] ");
         }
+    }
+
+        // ── Weekly sales report ───────────────────────────────────────────────────
+
+    private sealed record SalesSettings(bool On, List<string> To, string LastWeek, string Timezone);
+    private sealed record ReportWeek(DateTime StartUtc, DateTime EndUtc, DateTime StartLocal);
+
+    private static async Task<SalesSettings> LoadSalesSettingsAsync(ClubDbContext db)
+    {
+        var keys = new[]
+        {
+            "notify_sales_report_enabled", "notify_sales_report_recipients",
+            "notify_sales_report_last_week", "club_timezone",
+        };
+        var s = await db.ClubSettings.AsNoTracking()
+            .Where(x => keys.Contains(x.Key))
+            .ToDictionaryAsync(x => x.Key, x => x.Value);
+        string Get(string k, string d) => s.TryGetValue(k, out var v) && v != null ? v : d;
+
+        return new SalesSettings(
+            Get("notify_sales_report_enabled", "false") == "true",
+            ParseRecipients(Get("notify_sales_report_recipients", "")),
+            Get("notify_sales_report_last_week", ""),
+            Get("club_timezone", "Australia/Brisbane"));
+    }
+
+    private static async Task SaveSettingAsync(ClubDbContext db, string key, string value)
+    {
+        var row = await db.ClubSettings.FirstOrDefaultAsync(x => x.Key == key);
+        if (row is null) db.ClubSettings.Add(new ClubSetting { Key = key, Value = value });
+        else row.Value = value;
+        await db.SaveChangesAsync();
+    }
+
+    // The Mon–Sun week most recently completed. The week "rolls over" at 7:00am Monday club time,
+    // so last week's report becomes due at 7am, not at midnight.
+    private static ReportWeek LastReportWeek(TimeZoneInfo tz, DateTime nowUtc)
+    {
+        var anchor = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz).AddHours(-7);
+        var thisMonday = anchor.Date.AddDays(-(((int)anchor.DayOfWeek + 6) % 7));
+        var lastMonday = thisMonday.AddDays(-7);
+        return new ReportWeek(LocalToUtc(lastMonday, tz), LocalToUtc(thisMonday, tz), lastMonday);
+    }
+
+    private static DateTime LocalToUtc(DateTime local, TimeZoneInfo tz) =>
+        TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), tz);
+
+    private static DateTime ToLocal(DateTime utc, TimeZoneInfo tz) =>
+        TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), tz);
+
+    /// <summary>Worker calls this every cycle. Sends at most once per week.</summary>
+    public async Task SendWeeklyReportIfDueAsync(ClubDbContext db, ClubBrand brand)
+    {
+        var s = await LoadSalesSettingsAsync(db);
+        if (!s.On || s.To.Count == 0) return;
+
+        var tz = ResolveZone(s.Timezone);
+        var week = LastReportWeek(tz, DateTime.UtcNow);
+        var marker = week.StartLocal.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (s.LastWeek == marker) return;
+
+        await SendWeeklyReportAsync(db, brand, s.To, tz, week, "");
+        await SaveSettingAsync(db, "notify_sales_report_last_week", marker);
+    }
+
+    private async Task SendWeeklyReportAsync(
+        ClubDbContext db, ClubBrand brand, List<string> to, TimeZoneInfo tz, ReportWeek week, string subjectPrefix)
+    {
+        var color = brand.PrimaryColor;
+
+        var orders = await db.ShopOrders.AsNoTracking()
+            .Include(o => o.User)
+            .Include(o => o.Items).ThenInclude(i => i.ShopItem)
+            .Where(o => o.CreatedAt >= week.StartUtc && o.CreatedAt < week.EndUtc && o.Status != "cancelled")
+            .OrderBy(o => o.CreatedAt)
+            .ToListAsync();
+
+        var since = DateTime.UtcNow.AddDays(-90);
+        var outstanding = await db.ShopOrders.AsNoTracking()
+            .Include(o => o.User)
+            .Where(o => o.Status == "pending" && o.CreatedAt >= since)
+            .OrderBy(o => o.CreatedAt)
+            .ToListAsync();
+
+        bool IsOnline(ShopOrder o) => o.PaymentMethod == "square";
+
+        var total = orders.Sum(o => o.TotalAmount);
+        var online = orders.Where(IsOnline).Sum(o => o.TotalAmount);
+        var deposit = total - online;
+        var pendingTotal = orders.Where(o => o.Status == "pending").Sum(o => o.TotalAmount);
+        var pendingCount = orders.Count(o => o.Status == "pending");
+        var creditsSold = orders.Sum(o => o.TotalCredits);
+        var creditsRevenue = orders.SelectMany(o => o.Items).Where(IsCreditLine).Sum(i => i.UnitPrice * i.Quantity);
+        var merchRevenue = orders.SelectMany(o => o.Items).Where(i => !IsCreditLine(i)).Sum(i => i.UnitPrice * i.Quantity);
+
+        var first = week.StartLocal;
+        var last = week.StartLocal.AddDays(6);
+        var range = $"{first.ToString("d MMM", CultureInfo.InvariantCulture)} – {last.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}";
+
+        string Stat(string value, string label, string colour, bool border) =>
+            $"<td style='padding:16px 8px;{(border ? "border-left:1px solid #e5e7eb;" : "")}'>" +
+            $"<div style='font-size:22px;font-weight:700;color:{colour};'>{value}</div>" +
+            $"<div style='font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:0.05em;margin-top:4px;'>{label}</div></td>";
+
+        var stats =
+            Stat(Money(total), "Total sales", "#111827", false) +
+            Stat(orders.Count.ToString(CultureInfo.InvariantCulture), "Orders", "#111827", true) +
+            Stat(Money(online), "Online", "#16a34a", true) +
+            Stat(Money(deposit), "Deposit", "#2563eb", true);
+
+        var breakdown =
+            DetailRow("Credits sold", $"{creditsSold} credits · {Money(creditsRevenue)}", true) +
+            DetailRow("Merchandise", Money(merchRevenue), false) +
+            DetailRow("Paid", Money(total - pendingTotal), true) +
+            DetailRow("Awaiting payment", $"{pendingCount} {(pendingCount == 1 ? "order" : "orders")} · {Money(pendingTotal)}", false);
+
+        var emptyNote = orders.Count == 0
+            ? "<p style='color:#6b7280;'>No orders were placed this week.</p>"
+            : "";
+
+        var content = $@"
+            <h2 style='color:#111827;margin-top:0;'>Weekly Sales Report</h2>
+            <p style='color:#6b7280;margin-top:-8px;'>{range}</p>
+            {emptyNote}
+            <table style='width:100%;border-collapse:collapse;text-align:center;margin:20px 0;background:#f9fafb;border-radius:8px;overflow:hidden;'>
+              <tr>{stats}</tr>
+            </table>
+            <table style='width:100%;border-collapse:collapse;font-size:14px;'>{breakdown}</table>
+            <p style='color:#6b7280;font-size:13px;margin-top:20px;'>
+               Every order from the week is in the attached CSV (date, member, items, amount, method and status).
+               Cancelled orders are not included.</p>
+            {OutstandingTable(outstanding, color)}
+            {EmailService.ActionButton(OrdersUrl(brand), "Open orders", color)}";
+
+        // CSV (UTF-8 with BOM so Excel shows characters correctly)
+        var csv = new StringBuilder();
+        csv.AppendLine("Date,Reference,Member,Email,Items,Credits,Amount,Method,Status");
+        foreach (var o in orders)
+        {
+            var items = string.Join("; ", o.Items.Select(i =>
+                $"{i.Quantity} x {i.ItemNameSnapshot}" +
+                (string.IsNullOrEmpty(i.VariantNameSnapshot) ? "" : $" ({i.VariantNameSnapshot})")));
+            csv.AppendLine(string.Join(",", new[]
+            {
+                Csv(ToLocal(o.CreatedAt, tz).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)),
+                Csv(o.PaymentReference),
+                Csv(MemberName(o)),
+                Csv(o.User?.Email),
+                Csv(items),
+                o.TotalCredits.ToString(CultureInfo.InvariantCulture),
+                o.TotalAmount.ToString("0.00", CultureInfo.InvariantCulture),
+                Csv(IsOnline(o) ? "Online" : "Deposit"),
+                Csv(StatusLabel(o.Status)),
+            }));
+        }
+        var bytes = new UTF8Encoding(true).GetPreamble()
+            .Concat(Encoding.UTF8.GetBytes(csv.ToString())).ToArray();
+        var fileName = $"sales-{first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}-to-{last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.csv";
+
+        await _email.SendBrandedWithAttachmentAsync(to,
+            $"{subjectPrefix}Weekly sales report — {range} · {Money(total)} ({orders.Count} {(orders.Count == 1 ? "order" : "orders")})",
+            content, brand.Name, brand.Slug, brand.LogoUrl, color, fileName, bytes);
+    }
+
+    private static string OutstandingTable(List<ShopOrder> pending, string color)
+    {
+        if (pending.Count == 0) return "";
+        var rows = string.Join("", pending.Take(15).Select((o, i) =>
+        {
+            var days = (DateTime.UtcNow - o.CreatedAt).Days;
+            var age = days <= 0 ? "today" : days == 1 ? "1 day" : $"{days} days";
+            return $"<tr style='{(i % 2 == 0 ? "background:#f9fafb;" : "")}'>" +
+                   $"<td style='padding:8px 12px;font-family:monospace;'>{Enc(o.PaymentReference)}</td>" +
+                   $"<td style='padding:8px 12px;'>{Enc(MemberName(o))}</td>" +
+                   $"<td style='padding:8px 12px;text-align:right;'>{Money(o.TotalAmount)}</td>" +
+                   $"<td style='padding:8px 12px;text-align:right;color:#6b7280;'>{age}</td></tr>";
+        }));
+        var more = pending.Count > 15
+            ? $"<p style='color:#6b7280;font-size:13px;'>+ {pending.Count - 15} more on the orders page</p>"
+            : "";
+        return $@"
+            <h3 style='color:#111827;margin:28px 0 8px;'>Outstanding payments ({pending.Count} · {Money(pending.Sum(o => o.TotalAmount))})</h3>
+            <table style='width:100%;border-collapse:collapse;font-size:13px;'>
+              <thead><tr style='background:{color};color:#ffffff;'>
+                <th style='padding:8px 12px;text-align:left;'>Reference</th>
+                <th style='padding:8px 12px;text-align:left;'>Member</th>
+                <th style='padding:8px 12px;text-align:right;'>Amount</th>
+                <th style='padding:8px 12px;text-align:right;'>Waiting</th>
+              </tr></thead>
+              <tbody>{rows}</tbody>
+            </table>{more}";
+    }
+
+    private static string StatusLabel(string status) => status switch
+    {
+        "pending" => "Pending payment",
+        "payment_confirmed" => "Paid",
+        "pending_delivery" => "Paid, to collect",
+        "delivered" => "Complete",
+        "cancelled" => "Cancelled",
+        _ => status,
+    };
+
+    private static string Csv(string? v)
+    {
+        var s = v ?? "";
+        if (s.Length > 0 && "=+-@".IndexOf(s[0]) >= 0) s = "'" + s;   // stop spreadsheet formula injection
+        return "\"" + s.Replace("\"", "\"\"") + "\"";
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
