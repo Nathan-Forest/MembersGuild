@@ -161,8 +161,8 @@ public class ShopNotificationService
         if (order.Status == "cancelled") return;
 
         var paid = order.Status != "pending";
-        var hasCredits = order.Items.Any(i => i.ShopItem?.Category == "credits");
-        var merch = order.Items.Where(i => i.ShopItem?.Category != "credits").ToList();
+        var hasCredits = order.Items.Any(IsCreditLine);
+        var merch = order.Items.Where(i => !IsCreditLine(i)).ToList();
         var tz = ResolveZone(s.Timezone);
 
         if (!paid && hasCredits && s.DepositOn && s.DepositTo.Count > 0)
@@ -349,7 +349,7 @@ public class ShopNotificationService
                         ShopItem = new ShopItem { Category = "merchandise" } },
             },
         };
-        var merch = order.Items.Where(i => i.ShopItem?.Category != "credits").ToList();
+        var merch = order.Items.Where(i => !IsCreditLine(i)).ToList();
 
         if (kind == "deposit")
         {
@@ -399,4 +399,8 @@ public class ShopNotificationService
             (string.IsNullOrEmpty(i.VariantNameSnapshot) ? "" : $" — {Enc(i.VariantNameSnapshot)}") +
             "</li>")) +
         "</ul>";
+
+        // A line is a credit purchase if it grants credits. This is the same rule payment confirmation uses.
+    private static bool IsCreditLine(ShopOrderItem i) =>
+        i.CreditValue > 0 || i.ShopItem?.Category == "credits";
 }
