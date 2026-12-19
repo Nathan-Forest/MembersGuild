@@ -98,7 +98,7 @@ const NOTIFY_ROWS: NotifyRow[] = [
   {
     title: 'Weekly Sales Report',
     desc: 'Every Monday morning: last week\u2019s orders with a summary, plus a CSV attached',
-    kind: '', onKey: 'salesReportEnabled', toKey: 'salesReportRecipients',
+    kind: 'sales', onKey: 'salesReportEnabled', toKey: 'salesReportRecipients',
     placeholder: 'treasurer@yourclub.com',
   },
   {
@@ -1088,7 +1088,7 @@ export default function SettingsPage() {
                           </div>
                         ))}
                       </div>
-                    </div>
+                    </div>estingKind 
 
                     <div className="flex items-center justify-between">
                       <label className="flex items-center gap-2 cursor-pointer">
