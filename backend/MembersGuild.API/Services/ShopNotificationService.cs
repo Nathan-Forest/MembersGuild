@@ -9,6 +9,11 @@ namespace MembersGuild.API.Services;
 
 public record ClubBrand(string Slug, string Name, string? LogoUrl, string PrimaryColor);
 
+public record ShopNotificationSettings(
+    bool SalesReportEnabled, string SalesReportRecipients,
+    bool DepositAlertEnabled, string DepositAlertRecipients,
+    bool PickingSlipEnabled, string PickingSlipRecipients);
+
 public class ShopNotificationService
 {
     // ⚠ SET THIS: the staff page where orders are viewed/confirmed (path only, no domain)
